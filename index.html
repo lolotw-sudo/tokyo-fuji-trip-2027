@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>請輸入密碼</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f7fa;--surface:#fff;--text:#16222e;--dim:#5b6b7c;--border:#b9c6d3;--accent:#1d3557;--on:#fff;--verm:#c73e2c}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1620;--surface:#16222e;--text:#eef4fa;--dim:#9db2c6;--border:#47627c;--accent:#7fb0e0;--on:#0d1620;--verm:#ff8a76}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--bg);color:var(--text);
+  font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+form{width:100%;max-width:360px;background:var(--surface);border-radius:16px;padding:24px}
+h1{margin:0 0 4px;font-size:22px}
+p{margin:0 0 16px;color:var(--dim)}
+label{display:block;font-weight:700}
+input[type=password],input[type=text]{width:100%;min-height:48px;margin-top:6px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg);color:var(--text);font:inherit}
+.opt{display:flex;align-items:center;gap:8px;min-height:44px;font-weight:400}
+.opt input{width:20px;height:20px;accent-color:var(--accent)}
+button{width:100%;min-height:48px;margin-top:8px;border:0;border-radius:999px;background:var(--accent);color:var(--on);font:inherit;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+#msg{min-height:26px;margin:10px 0 0;color:var(--verm)}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>這個頁面有密碼</h1>
+  <p>輸入密碼後才能看到內容。</p>
+  <label for="pw">密碼</label>
+  <input id="pw" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <label class="opt"><input id="show" type="checkbox">顯示密碼</label>
+  <label class="opt"><input id="keep" type="checkbox">在這台裝置記住（請勿用在共用裝置）</label>
+  <button id="go">打開</button>
+  <p id="msg" role="alert"></p>
+</form>
+<noscript>請開啟 JavaScript 才能解鎖。</noscript>
+<script>
+(function(){
+"use strict";
+/* trip.enc = salt(16) + iv(12) + AES-256-GCM 密文（gzip 後的整頁 HTML）。沒有密碼就無法還原。 */
+var ITER=1000000,STORE="trip-key:"+location.pathname;
+var $=function(i){return document.getElementById(i);};
+var data=null;
+function load(){
+  return data||(data=fetch("trip.enc",{cache:"no-cache"}).then(function(r){if(!r.ok)throw new Error("net");return r.arrayBuffer();})
+    .catch(function(){data=null;throw new Error("net");}));
+}
+function b64(buf){return btoa(String.fromCharCode.apply(null,new Uint8Array(buf)));}
+function unb64(s){return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0);});}
+function derive(pw,salt){
+  return crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveBits"])
+    .then(function(k){return crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:salt,iterations:ITER},k,256);});
+}
+function open(raw,buf){
+  return crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"])
+    .then(function(k){return crypto.subtle.decrypt({name:"AES-GCM",iv:new Uint8Array(buf,16,12)},k,new Uint8Array(buf,28));})
+    .catch(function(){throw new Error("pw");})
+    .then(function(z){return new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream("gzip"))).text();});
+}
+function show(html){document.open();document.write(html);document.close();}
+function busy(on){$("go").disabled=on;$("go").textContent=on?"解鎖中…":"打開";}
+$("show").addEventListener("change",function(){$("pw").type=this.checked?"text":"password";});
+$("f").addEventListener("submit",function(e){
+  e.preventDefault();$("msg").textContent="";busy(true);
+  var pw=$("pw").value.toLowerCase().replace(/[\s-]/g,""),keep=$("keep").checked,raw;
+  load().then(function(buf){
+    return derive(pw,new Uint8Array(buf,0,16)).then(function(r){raw=r;return open(r,buf);});
+  }).then(function(html){
+    if(keep){try{localStorage.setItem(STORE,b64(raw));}catch(x){}}
+    show(html);
+  }).catch(function(x){
+    busy(false);
+    $("msg").textContent=x.message==="pw"?"密碼不對，請再試一次。":x.message==="net"?"內容下載失敗，請檢查網路後再試。":"這個瀏覽器無法解鎖，請更新後再試。";
+  });
+});
+var saved=null;try{saved=localStorage.getItem(STORE);}catch(x){}
+if(saved){
+  busy(true);
+  load().then(function(buf){return open(unb64(saved),buf);}).then(show).catch(function(x){
+    busy(false);if(x.message==="pw"){try{localStorage.removeItem(STORE);}catch(y){}}
+  });
+}else load().catch(function(){});
+})();
+</script>
+</body>
+</html>
